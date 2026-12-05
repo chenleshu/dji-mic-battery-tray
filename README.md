@@ -73,7 +73,7 @@ DJI USB 协议返回的是 1–7 档电量状态，不是精确百分比。界�
 
 当前 Windows 11 与 Typeless 2.5.0 组合已实机完成 2 个“开始—停止—文字补全—自动回车”周期验证；程序自身诊断记录两次回车均成功注入，并确认系统音量仍为源头拦截状态。
 
-WinUSB 绑定范围是整个 `MI_00`，因此该接口下的 Consumer Control、Telephone 和两个厂商自定义 HID collection 都不再交给 Windows。`MI_01` USB Audio 和 `MI_06` 电量接口保持独立；蓝牙直连按键不经过此 USB 接口，不在当前按键拦截范围内。安装与恢复步骤见 [MI_00 WinUSB 安全配置说明](docs/MI00-WINUSB.md)。
+WinUSB 绑定范围是整个 `MI_00`，因此该接口下的 Consumer Control、Telephone 和两个厂商自定义 HID collection 都不再交给 Windows。`MI_01` USB Audio 和 `MI_06` 电量接口保持独立；首代 DJI Mic Mini 蓝牙直连按键不经过此 USB 接口，而是通过蓝牙 SPP（服务 `1101`）独立读取，无需安装 WinUSB。安装与恢复步骤见 [MI_00 WinUSB 安全配置说明](docs/MI00-WINUSB.md)。
 
 ## 系统要求
 
@@ -84,7 +84,7 @@ WinUSB 绑定范围是整个 `MI_00`，因此该接口下的 Consumer Control、
 
 ## 使用发行版
 
-从仓库 Releases 下载 `DJI-Mic-Battery-Tray-v2.0.1.exe` 即可直接运行电量托盘。需要自动安装、桌面快捷方式和登录后自动启动时，请下载完整包 `DJI-Mic-Battery-Tray-v2.0.1.zip` 并运行其中的安装脚本。新电脑若要使用连接键完全拦截，请按照包内的 [MI_00 WinUSB 安全配置说明](docs/MI00-WINUSB.md)，使用 Akeo Consulting 签名的 Zadig 程序只替换 Interface 0。Zadig/libwdi 会为该设备生成自签名目录证书并加入本机 Root 与 Trusted Publishers，随后销毁私钥；不接受这项系统证书变更时，请只使用电量功能。
+从仓库 Releases 下载 `DJI-Mic-Battery-Tray-v2.0.5.exe` 即可直接运行电量托盘。需要自动安装、桌面快捷方式和登录后自动启动时，请下载完整包 `DJI-Mic-Battery-Tray-v2.0.5.zip` 并运行其中的安装脚本。新电脑若要使用 USB 接收器连接键完全拦截，请按照包内的 [MI_00 WinUSB 安全配置说明](docs/MI00-WINUSB.md)，使用 Akeo Consulting 签名的 Zadig 程序只替换 Interface 0（首代 Mic Mini 蓝牙直连按键无需 Zadig）。Zadig/libwdi 会为该设备生成自签名目录证书并加入本机 Root 与 Trusted Publishers，随后销毁私钥；不接受这项系统证书变更时，请只使用电量功能或蓝牙直连模式。
 
 v2.0.1 将自动启动从 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 改为当前用户的 Windows 登录计划任务，托盘菜单名称为“登录后自动启动”。安装位置固定为 `%LOCALAPPDATA%\DjiMicBatteryTray\DjiMicBatteryTray.exe`；安装器同时创建桌面快捷方式，并通过受控方式启动该任务，核对实际进程路径、版本、进程 ID、启动来源和任务启用状态。该受控启动链已在当前 Windows 11 实机验证；本次没有注销或重启 Windows，因此不把真实的下一次登录触发列为已验证项目。
 
