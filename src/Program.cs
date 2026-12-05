@@ -15,8 +15,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("chenleshu")]
 [assembly: AssemblyProduct("大疆麦克风电量")]
 [assembly: AssemblyCopyright("Released under the Unlicense")]
-[assembly: AssemblyVersion("2.0.1.0")]
-[assembly: AssemblyFileVersion("2.0.1.0")]
+[assembly: AssemblyVersion("2.0.5.0")]
+[assembly: AssemblyFileVersion("2.0.5.0")]
 
 namespace DjiMicBattery
 {
@@ -179,7 +179,8 @@ namespace DjiMicBattery
             buttonMappingPresets = new[] {
                 CreateMappingPreset("右 Alt", KeyGesture.RightAlt),
                 CreateMappingPreset("右 Alt + Shift", KeyGesture.RightAltShift),
-                CreateMappingPreset("右 Alt + 空格", KeyGesture.RightAltSpace)
+                CreateMappingPreset("右 Alt + 空格", KeyGesture.RightAltSpace),
+                CreateMappingPreset("Chatterfly 语音输入（直连启停）", KeyGesture.Chatterfly)
             };
             ToolStripMenuItem customMappingItem = new ToolStripMenuItem("自定义按键组合…");
             customMappingItem.Click += delegate { ShowCustomMappingDialog(); };
@@ -196,7 +197,7 @@ namespace DjiMicBattery
             };
             autoEnterSettingsItem = new ToolStripMenuItem("自动回车设置…");
             autoEnterSettingsItem.Click += delegate { ShowAutoEnterSettingsDialog(); };
-            ToolStripMenuItem mappingNoticeItem = new ToolStripMenuItem("WinUSB 拦截大疆按键；Windows 不再收到音量键");
+            ToolStripMenuItem mappingNoticeItem = new ToolStripMenuItem("首代直连蓝牙用 SPP，USB 接收器用 MI_00 WinUSB");
             mappingNoticeItem.Enabled = false;
             buttonMappingItem.DropDownItems.Add(buttonMappingEnabledItem);
             buttonMappingItem.DropDownItems.Add(new ToolStripSeparator());
@@ -409,9 +410,9 @@ namespace DjiMicBattery
                 buttonMappingPresets[i].Checked = buttonRemapper.Gesture.SameAs(preset);
             }
             buttonMappingItem.Text = "连接键短按映射：" + buttonRemapper.Gesture.DisplayName;
-            if (!buttonRemapper.DriverReady)
+            if (!buttonRemapper.DriverReady && !buttonRemapper.HasDjiInputDevice)
             {
-                buttonMappingItem.Text = "连接键短按映射：需要 MI_00 WinUSB";
+                buttonMappingItem.Text = "连接键短按映射：等待首代蓝牙或 MI_00 WinUSB";
             }
             else if (!buttonRemapper.Available)
             {
@@ -476,7 +477,7 @@ namespace DjiMicBattery
             lines.Add("摘要=" + view.Summary);
             lines.Add("提示=" + view.Tooltip.Replace(Environment.NewLine, " | "));
             lines.Add("连接键映射=" + (buttonRemapper.Enabled ? buttonRemapper.Gesture.DisplayName : "关闭"));
-            lines.Add("连接键接口=WinUSB MI_00");
+            lines.Add("连接键接口=Bluetooth SPP / WinUSB MI_00");
             lines.Add("连接键驱动=" + (buttonRemapper.DriverReady ? "ok" : "missing"));
             lines.Add("连接键监听=" + (buttonRemapper.Available ? "ok" : "error:" + buttonRemapper.ErrorCode));
             lines.Add("连接键错误阶段=" + buttonRemapper.LastErrorStage);
@@ -490,7 +491,7 @@ namespace DjiMicBattery
             lines.Add("系统音量拦截=" + (buttonRemapper.HasDjiInputDevice ? "source_blocked" : "inactive"));
             lines.Add("最近注入接受=" + buttonRemapper.LastSendInputCount + "/" + buttonRemapper.LastSendInputExpectedCount);
             lines.Add("最近注入错误=" + buttonRemapper.LastSendInputError);
-            lines.Add("最近USB报告=" + buttonRemapper.LastDjiReport);
+            lines.Add("最近按键报告=" + buttonRemapper.LastDjiReport);
             lines.Add("最近映射时间=" + buttonRemapper.LastDjiTriggerAt);
             lines.Add("自动回车=" + (buttonRemapper.AutoEnterEnabled ? "开启" : "关闭"));
             lines.Add("自动回车状态=" + buttonRemapper.AutoEnterState);

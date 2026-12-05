@@ -34,7 +34,7 @@
 - 正常电量使用绿色；估算低于 10% 使用橙色；5% 使用红色
 - 右键菜单支持设备详情、立即刷新、登录后自动启动和退出
 - 通过接收器 `MI_00` 的 WinUSB 中断端点直接读取大疆连接键，从源头阻止 Windows 音量命令与音量浮层，再映射为自定义按键或组合键
-- 内置 `右 Alt`、`右 Alt + Shift`、`右 Alt + 空格` 三组一键预设，也可录制最多 6 个键的自定义组合
+- 内置 `右 Alt`、`右 Alt + Shift`、`右 Alt + 空格` 和 `Chatterfly 语音输入（直连启停）` 四个预设，也可录制最多 6 个按键（含鼠标中键与侧键）的自定义组合
 - 使用右 Alt 控制 Typeless 时，可在文字补全并停止变化后自动发送一次回车；最长等待时间和文字停止变化后再等待时间均可自定义
 - 每 8 秒同时刷新蓝牙和 USB；蓝牙掉线后自动排除其旧电量并切换到 USB
 - 保持 USB Audio 接口原驱动，不影响麦克风录音
@@ -58,6 +58,8 @@ DJI USB 协议返回的是 1–7 档电量状态，不是精确百分比。界�
 这些百分比只用于粗略视觉判断，不代表 DJI 提供的精确剩余电量。
 
 ## 连接键映射
+
+在托盘“连接键短按映射”中选择 `Chatterfly 语音输入（直连启停）` 后，无需修改 Chatterfly 原有快捷键设置，也不会与微信输入法的 `Ctrl + Win` 热键冲突。程序在每次短按大疆实体连接键时检测 Chatterfly 的 `VoiceBarWnd` 状态，通过本地 IPC 窗口 `__chatterfly_VoiceInputMessageIpcWnd__` 直接发送启动/停止语音输入指令：按一次开始说话，再按一次停止并落字；此预设不发送自动回车。切回 Typeless 时选择原来的 `右 Alt` 预设即可。首代 Mic Mini 支持蓝牙直连（SPP 服务 1101）和 USB 接收器（`MI_00` WinUSB）两种按键通路；蓝牙收音使用 Windows 免提录音端点，USB 收音使用接收器音频端点。
 
 部分 DJI 麦克风的连接键会被 Windows 识别为“音量加”。2.0.0 将接收器 `USB\VID_2CA3&PID_4011&MI_00` 精确绑定到 WinUSB，由程序直接读取 Interrupt-IN 报告；Windows 不再为该接口创建 Consumer Control HID，因此不会收到大疆按键的音量命令，也不会触发原生音量浮层。右键托盘图标，展开“连接键短按映射”即可选择预设、录制自定义组合或关闭映射。首次运行默认启用并映射为 `右 Alt`，选择的组合会保存到当前用户配置。
 
@@ -111,7 +113,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 
 ## 实现说明
 
-蓝牙模式只读访问 DJI `Hands-Free AG` 设备节点上的 Windows HFP 电池属性。USB 电量模式访问 Interface 6 的 WinUSB bulk-IN `0x86`；连接键映射从 Windows 设备注册表读取 Interface 0 当前注册的接口 GUID，再访问其 WinUSB Interrupt-IN 并动态查询端点地址。所有候选路径仍严格核对 `VID_2CA3&PID_4011&MI_00`。Interface 1 始终保留 Windows USB Audio 驱动。电量轮询和按键读取均在后台执行。协议识别参考了开源项目 [ShadowBitBasher/DJI-Mic-Control](https://github.com/ShadowBitBasher/DJI-Mic-Control)。
+首代 DJI Mic Mini 直连 Windows 时，托盘从 HFP 读取电量，通过已配对设备的蓝牙串口（SPP，服务 1101）接收连接键。程序在内存中跳过音频数据，只处理校验通过的状态字节，并对连续 500 毫秒内的重复报告去重。断线后会重试。实时状态中的“已连接 SPP”和“有效状态”可用来核对连接。蓝牙格式参考了 [jtc268 的首代 Mic Mini 实测](https://github.com/jtc268/dji-mic-mini-action-button)。
+
+Chatterfly 预设使用 `ChatterflyVoiceBridge` 直接与 `voiceinput.exe` 的本地 IPC 窗口（`__chatterfly_VoiceInputMessageIpcWnd__`）通信，绕开软件注入键盘事件过滤与第三方输入法热键冲突，且无需调整 Chatterfly 快捷键配置。常规键盘与鼠标中键/侧键（`VK_MBUTTON`、`VK_XBUTTON1`、`VK_XBUTTON2`）映射仍通过 `SendInput` 注入，保持对 Typeless `右 Alt` 及自动回车的完整兼容。
+
+USB 电量读取使用 Interface 6 的 WinUSB bulk-IN `0x86`。连接键从 Interface 0 的 WinUSB Interrupt-IN 读取。程序核对 `VID_2CA3&PID_4011&MI_00` 后查询端点地址，Interface 1 保留 Windows USB Audio 驱动。[USB 协议参考](https://github.com/ShadowBitBasher/DJI-Mic-Control)
 
 ## 许可证
 

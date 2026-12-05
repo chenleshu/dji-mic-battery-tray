@@ -16,7 +16,7 @@ function Assert-Equal($Actual, $Expected, [string]$Message) {
     $script:passed++
 }
 
-Assert-Equal $exe.VersionInfo.FileVersion '2.0.1.0' 'Assembly file version'
+Assert-Equal $exe.VersionInfo.FileVersion '2.0.5.0' 'Assembly file version'
 
 $autostartType = $assembly.GetType('DjiMicBattery.AutostartManager', $true)
 $autostartFlags = [Reflection.BindingFlags]'NonPublic,Static'
@@ -100,22 +100,68 @@ $rightAltShift = $keyGestureType.GetProperty('RightAltShift', [Reflection.Bindin
 $rightAltSpace = $keyGestureType.GetProperty('RightAltSpace', [Reflection.BindingFlags]'Public,Static').GetValue($null, $null)
 Assert-Equal $rightAlt.DisplayName '右 Alt' 'Right Alt preset label'
 Assert-Equal $rightAlt.Serialize() '165' 'Right Alt preset serialization'
+$chatterfly = $keyGestureType.GetProperty('Chatterfly').GetValue($null, $null)
+Assert-Equal $chatterfly.IsChatterflyDirect $true 'Chatterfly uses direct voice IPC bridge'
+Assert-Equal $chatterfly.Serialize() 'chatterfly' 'Chatterfly serializes as chatterfly token'
+Assert-Equal $chatterfly.DisplayName 'Chatterfly 语音输入（直连启停）' 'Chatterfly preset label'
+Assert-Equal $chatterfly.SameAs($rightAlt) $false 'Chatterfly does not enable Typeless auto Enter'
+$parsedChatterfly = $keyGestureType.GetMethod('Parse', [Reflection.BindingFlags]'Public,Static').Invoke($null, @('chatterfly'))
+Assert-Equal $parsedChatterfly.SameAs($chatterfly) $true 'Chatterfly token roundtrip parse'
+Assert-Equal $parsedChatterfly.IsChatterflyDirect $true 'Parsed Chatterfly retains direct IPC flag'
+$chatterflyBridgeType = $assembly.GetType('DjiMicBattery.ChatterflyVoiceBridge', $true)
+$bridgeFlags = [Reflection.BindingFlags]'NonPublic,Static'
+Assert-Equal $chatterflyBridgeType.GetField('IpcWindowTitle', $bridgeFlags).GetRawConstantValue() '__chatterfly_VoiceInputMessageIpcWnd__' 'Chatterfly IPC window title'
+Assert-Equal $chatterflyBridgeType.GetField('VoiceBarWindowTitle', $bridgeFlags).GetRawConstantValue() 'VoiceBarWnd' 'Chatterfly voice bar window title'
+$buildPayload = $chatterflyBridgeType.GetMethod('BuildCommandPayload', $bridgeFlags)
+Assert-Equal $buildPayload.Invoke($null, @($false)) "2`n1`n" 'Chatterfly start recording IPC payload'
+Assert-Equal $buildPayload.Invoke($null, @($true)) "3`n1`n" 'Chatterfly stop recording IPC payload'
 Assert-Equal $rightAltShift.DisplayName '右 Alt + 右 Shift' 'Right Alt Shift preset label'
 Assert-Equal $rightAltShift.Serialize() '165,161' 'Right Alt Shift uses right Shift for Typeless'
 Assert-Equal $rightAltSpace.DisplayName '右 Alt + 空格' 'Right Alt Space preset label'
 $parsedGesture = $keyGestureType.GetMethod('Parse', [Reflection.BindingFlags]'Public,Static').Invoke($null, @('165,32'))
 Assert-Equal $parsedGesture.DisplayName '右 Alt + 空格' 'Custom gesture parse'
 Assert-Equal $parsedGesture.SameAs($rightAltSpace) $true 'Custom gesture equality'
+$parsedMouseMiddle = $keyGestureType.GetMethod('Parse', [Reflection.BindingFlags]'Public,Static').Invoke($null, @('4'))
+Assert-Equal $parsedMouseMiddle.DisplayName '鼠标中键' 'Mouse middle parse label'
+$parsedMouseX1 = $keyGestureType.GetMethod('Parse', [Reflection.BindingFlags]'Public,Static').Invoke($null, @('5'))
+Assert-Equal $parsedMouseX1.DisplayName '鼠标侧键 1（后退）' 'Mouse XButton1 parse label'
+$parsedMouseX2 = $keyGestureType.GetMethod('Parse', [Reflection.BindingFlags]'Public,Static').Invoke($null, @('6'))
+Assert-Equal $parsedMouseX2.DisplayName '鼠标侧键 2（前进）' 'Mouse XButton2 parse label'
+Assert-Equal $parsedMouseX2.SameAs($chatterfly) $false 'Mouse XButton2 is distinct from direct Chatterfly IPC preset'
 
 $remapperType = $assembly.GetType('DjiMicBattery.DjiButtonRemapper', $true)
 $inputFor = $remapperType.GetMethod('InputFor', [Reflection.BindingFlags]'NonPublic,Static')
+$keyboardInputType = $remapperType.GetNestedType('KeyboardInput', [Reflection.BindingFlags]'NonPublic')
+Assert-Equal ([Runtime.InteropServices.Marshal]::SizeOf([Type]$keyboardInputType)) 40 'SendInput struct size matches Win64 INPUT'
 $rightAltInput = $inputFor.Invoke($null, @([int]0xA5, $false))
+Assert-Equal $rightAltInput.Type ([uint32]1) 'Right Alt uses INPUT_KEYBOARD'
 Assert-Equal ($rightAltInput.Union.Keyboard.ScanCode -gt 0) $true 'Right Alt injection includes hardware scan code'
+$x2Down = $inputFor.Invoke($null, @([int]0x06, $false))
+$x2Up = $inputFor.Invoke($null, @([int]0x06, $true))
+Assert-Equal $x2Down.Type ([uint32]0) 'Chatterfly XButton2 down uses INPUT_MOUSE'
+Assert-Equal $x2Down.Union.Mouse.Flags ([uint32]0x0080) 'Chatterfly XButton2 down uses MOUSEEVENTF_XDOWN'
+Assert-Equal $x2Down.Union.Mouse.MouseData ([uint32]2) 'Chatterfly XButton2 down targets XBUTTON2'
+Assert-Equal $x2Up.Type ([uint32]0) 'Chatterfly XButton2 up uses INPUT_MOUSE'
+Assert-Equal $x2Up.Union.Mouse.Flags ([uint32]0x0100) 'Chatterfly XButton2 up uses MOUSEEVENTF_XUP'
+Assert-Equal $x2Up.Union.Mouse.MouseData ([uint32]2) 'Chatterfly XButton2 up targets XBUTTON2'
+$x1Down = $inputFor.Invoke($null, @([int]0x05, $false))
+Assert-Equal $x1Down.Type ([uint32]0) 'Mouse XButton1 down uses INPUT_MOUSE'
+Assert-Equal $x1Down.Union.Mouse.MouseData ([uint32]1) 'Mouse XButton1 targets XBUTTON1'
+$midDown = $inputFor.Invoke($null, @([int]0x04, $false))
+$midUp = $inputFor.Invoke($null, @([int]0x04, $true))
+Assert-Equal $midDown.Type ([uint32]0) 'Mouse middle down uses INPUT_MOUSE'
+Assert-Equal $midDown.Union.Mouse.Flags ([uint32]0x0020) 'Mouse middle down uses MOUSEEVENTF_MIDDLEDOWN'
+Assert-Equal $midUp.Union.Mouse.Flags ([uint32]0x0040) 'Mouse middle up uses MOUSEEVENTF_MIDDLEUP'
 
 $captureType = $assembly.GetType('DjiMicBattery.KeyGestureCaptureForm', $true)
 $normalizeModifier = $captureType.GetMethod('NormalizeModifierKey', [Reflection.BindingFlags]'NonPublic,Static')
 Assert-Equal $normalizeModifier.Invoke($null, @([int]0x10, [IntPtr]0x00360000)) 0xA1 'Custom capture distinguishes right Shift'
 Assert-Equal $normalizeModifier.Invoke($null, @([int]0x12, [IntPtr]0x01380000)) 0xA5 'Custom capture distinguishes right Alt'
+$mapMouseButton = $captureType.GetMethod('MapMouseButton', [Reflection.BindingFlags]'NonPublic,Static')
+Assert-Equal $mapMouseButton.Invoke($null, @([Windows.Forms.MouseButtons]::Middle)) 0x04 'Custom capture maps middle mouse button'
+Assert-Equal $mapMouseButton.Invoke($null, @([Windows.Forms.MouseButtons]::XButton1)) 0x05 'Custom capture maps XButton1'
+Assert-Equal $mapMouseButton.Invoke($null, @([Windows.Forms.MouseButtons]::XButton2)) 0x06 'Custom capture maps XButton2'
+Assert-Equal $mapMouseButton.Invoke($null, @([Windows.Forms.MouseButtons]::Left)) 0 'Custom capture ignores left click'
 
 $timingType = $assembly.GetType('DjiMicBattery.AutoEnterTiming', $true)
 Assert-Equal $timingType.GetField('DefaultTimeoutMilliseconds').GetRawConstantValue() 20000 'Auto Enter default timeout'
@@ -533,4 +579,13 @@ $formatArguments = New-Object object[] 1
 $formatArguments[0] = [byte[]](0x06, 0x01, 0x00)
 Assert-Equal $formatButtonReport.Invoke($null, $formatArguments) '06-01-00' 'DJI WinUSB report diagnostics'
 
+$btDecoder = $assembly.GetType('DjiMicBattery.DjiBluetoothStatusDecoder', $true)
+$btEvent = $btDecoder.GetMethod('ButtonEvent')
+$btArgs = New-Object object[] 1
+$btArgs[0] = [byte[]](0x55,0x16,5,0x2c,0x19,0,0,1,0x77,0x97,2,0x20,1,1,0,0x20,0,0,0,0,0,0)
+Assert-Equal $btEvent.Invoke($null,$btArgs) 1 'Original Mic Mini Bluetooth press'
+$btArgs[0][12] = 0
+Assert-Equal $btEvent.Invoke($null,$btArgs) -1 'Bluetooth press rejects invalid checksum'
+$btArgs[0][9] = 0x59
+Assert-Equal $btEvent.Invoke($null,$btArgs) 0 'Original Mic Mini Bluetooth idle'
 [pscustomobject]@{ Status = 'passed'; Assertions = $passed }

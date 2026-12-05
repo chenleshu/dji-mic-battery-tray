@@ -13,12 +13,20 @@ namespace DjiMicBattery
     {
         Ignore,
         Press,
-        Release
+        Release,
+        Pulse
     }
 
     internal sealed class KeyGesture
     {
+        internal const string ChatterflyToken = "chatterfly";
         private readonly int[] virtualKeys;
+        private readonly bool chatterflyDirect;
+
+        public bool IsChatterflyDirect
+        {
+            get { return chatterflyDirect; }
+        }
 
         public int[] VirtualKeys
         {
@@ -27,12 +35,24 @@ namespace DjiMicBattery
 
         public string DisplayName
         {
-            get { return string.Join(" + ", virtualKeys.Select(DisplayKey).ToArray()); }
+            get
+            {
+                if (chatterflyDirect)
+                {
+                    return "Chatterfly 语音输入（直连启停）";
+                }
+                return string.Join(" + ", virtualKeys.Select(DisplayKey).ToArray());
+            }
         }
 
         public static KeyGesture RightAlt
         {
             get { return new KeyGesture(new[] { 0xA5 }); }
+        }
+
+        public static KeyGesture Chatterfly
+        {
+            get { return new KeyGesture(true); }
         }
 
         public static KeyGesture RightAltShift
@@ -45,8 +65,15 @@ namespace DjiMicBattery
             get { return new KeyGesture(new[] { 0xA5, 0x20 }); }
         }
 
+        private KeyGesture(bool isChatterflyDirect)
+        {
+            chatterflyDirect = isChatterflyDirect;
+            virtualKeys = new int[0];
+        }
+
         public KeyGesture(IEnumerable<int> keys)
         {
+            chatterflyDirect = false;
             virtualKeys = keys
                 .Where(key => key > 0 && key <= 0xFF)
                 .Distinct()
@@ -60,12 +87,24 @@ namespace DjiMicBattery
 
         public string Serialize()
         {
+            if (chatterflyDirect)
+            {
+                return ChatterflyToken;
+            }
             return string.Join(",", virtualKeys.Select(key => key.ToString()).ToArray());
         }
 
         public bool SameAs(KeyGesture other)
         {
-            return other != null && virtualKeys.SequenceEqual(other.virtualKeys);
+            if (other == null)
+            {
+                return false;
+            }
+            if (chatterflyDirect || other.chatterflyDirect)
+            {
+                return chatterflyDirect && other.chatterflyDirect;
+            }
+            return virtualKeys.SequenceEqual(other.virtualKeys);
         }
 
         public static KeyGesture Parse(string value)
@@ -73,6 +112,10 @@ namespace DjiMicBattery
             if (string.IsNullOrWhiteSpace(value))
             {
                 return RightAlt;
+            }
+            if (string.Equals(value.Trim(), ChatterflyToken, StringComparison.OrdinalIgnoreCase))
+            {
+                return Chatterfly;
             }
             List<int> keys = new List<int>();
             foreach (string part in value.Split(','))
@@ -90,6 +133,9 @@ namespace DjiMicBattery
         {
             switch (virtualKey)
             {
+                case 0x04: return "鼠标中键";
+                case 0x05: return "鼠标侧键 1（后退）";
+                case 0x06: return "鼠标侧键 2（前进）";
                 case 0xA0: return "左 Shift";
                 case 0xA1: return "右 Shift";
                 case 0x10: return "Shift";
@@ -118,13 +164,40 @@ namespace DjiMicBattery
 
     internal sealed class DjiButtonRemapper : IDisposable
     {
+        private const uint InputMouse = 0;
         private const uint InputKeyboard = 1;
+        private const uint MouseEventMiddleDown = 0x0020;
+        private const uint MouseEventMiddleUp = 0x0040;
+        private const uint MouseEventXDown = 0x0080;
+        private const uint MouseEventXUp = 0x0100;
+        private const uint XButton1 = 0x0001;
+        private const uint XButton2 = 0x0002;
         private const uint KeyEventExtendedKey = 0x0001;
         private const uint KeyEventKeyUp = 0x0002;
         private const int GestureHoldMilliseconds = 120;
 
         private readonly string configPath;
+        private readonly string buttonTracePath = Environment.GetEnvironmentVariable("DJI_MIC_TEST_BUTTON_TRACE");
         private readonly DjiButtonWinUsbSource buttonSource;
+        private readonly DjiBluetoothButtonSource bluetoothSource;
+        private readonly string testEditor = Environment.GetEnvironmentVariable("DJI_MIC_TEST_EDITOR_PATH");
+
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+        private bool TestTargetAvailable()
+        {
+            if (string.IsNullOrEmpty(testEditor)) return true;
+            int pid;
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            try
+            {
+                using (var process = System.Diagnostics.Process.GetProcessById(pid))
+                    return string.Equals(process.MainModule.FileName, testEditor, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+        }
         private readonly TypelessAutoEnterController autoEnterController;
         private readonly HashSet<string> djiButtonsDown;
         private readonly List<PendingGestureRelease> pendingGestureReleases;
@@ -136,7 +209,7 @@ namespace DjiMicBattery
 
         public bool Available
         {
-            get { return buttonSource.Available; }
+            get { return buttonSource.Available || bluetoothSource.Connected; }
         }
 
         public bool DriverReady
@@ -146,22 +219,22 @@ namespace DjiMicBattery
 
         public int ConnectedDeviceCount
         {
-            get { return buttonSource.ConnectedDeviceCount; }
+            get { return buttonSource.ConnectedDeviceCount + (bluetoothSource.Connected ? 1 : 0); }
         }
 
         public string EndpointSummary
         {
-            get { return buttonSource.EndpointSummary; }
+            get { return buttonSource.EndpointSummary + " | " + bluetoothSource.Summary; }
         }
 
         public bool HasDjiInputDevice
         {
-            get { return buttonSource.HasDjiDevice; }
+            get { return buttonSource.HasDjiDevice || bluetoothSource.Connected; }
         }
 
         public string DjiInputDevicePath
         {
-            get { return buttonSource.DjiDevicePath; }
+            get { return bluetoothSource.Connected ? (buttonSource.HasDjiDevice ? buttonSource.DjiDevicePath + " | " : "") + DjiBluetoothButtonSource.Label : buttonSource.DjiDevicePath; }
         }
 
         public int ErrorCode
@@ -247,6 +320,8 @@ namespace DjiMicBattery
             buttonSource.InputReceived += OnInput;
             buttonSource.DevicesChanged += OnInputDevicesChanged;
             autoEnterController = new TypelessAutoEnterController(dispatcher, SendEnter);
+            bluetoothSource = new DjiBluetoothButtonSource(dispatcher);
+            bluetoothSource.InputReceived += OnInput;
         }
 
         public void SetEnabled(bool value)
@@ -295,16 +370,18 @@ namespace DjiMicBattery
                 if (djiButtonsDown.Remove(deviceKey))
                 {
                     DjiReleaseCount++;
+                    TraceButton(state, reportHex);
                 }
                 return;
             }
 
-            if (!djiButtonsDown.Add(deviceKey))
+            if (state != DjiButtonReportState.Pulse && !djiButtonsDown.Add(deviceKey))
             {
                 return;
             }
+            TraceButton(state, reportHex);
 
-            if (!enabled || !Available)
+            if (!enabled || !Available || !TestTargetAvailable())
             {
                 return;
             }
@@ -357,6 +434,20 @@ namespace DjiMicBattery
             }
         }
 
+        private void TraceButton(DjiButtonReportState state, string report)
+        {
+            // The test recorder supplies a session file. Normal tray launches do no trace I/O.
+            if (string.IsNullOrEmpty(buttonTracePath) || !File.Exists(buttonTracePath)) return;
+            try
+            {
+                string transport = state == DjiButtonReportState.Pulse ? "Bluetooth SPP" : "USB MI_00";
+                string row = DateTimeOffset.Now.ToString("o") + "\t" + transport + "\t" + state + "\t" + report;
+                File.AppendAllText(buttonTracePath, row + Environment.NewLine);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         private void OnInputDevicesChanged()
         {
             djiButtonsDown.Clear();
@@ -365,6 +456,21 @@ namespace DjiMicBattery
 
         private bool SendGesture(KeyGesture value, Action<bool> releaseCompleted)
         {
+            if (value.IsChatterflyDirect)
+            {
+                bool stopped;
+                int ipcError;
+                LastSendInputExpectedCount = 1;
+                bool delivered = ChatterflyVoiceBridge.Toggle(out stopped, out ipcError);
+                LastSendInputCount = delivered ? 1 : 0;
+                LastSendInputError = delivered ? 0 : ipcError;
+                if (releaseCompleted != null)
+                {
+                    releaseCompleted(delivered);
+                }
+                return delivered;
+            }
+
             int[] keys = value.VirtualKeys;
             List<KeyboardInput> keyDownInputs = new List<KeyboardInput>();
             foreach (int key in keys)
@@ -453,6 +559,23 @@ namespace DjiMicBattery
 
         private static KeyboardInput InputFor(int virtualKey, bool keyUp)
         {
+            if (virtualKey == 0x04 || virtualKey == 0x05 || virtualKey == 0x06)
+            {
+                KeyboardInput mouse = new KeyboardInput();
+                mouse.Type = InputMouse;
+                mouse.Union.Mouse = new MouseInputData {
+                    X = 0,
+                    Y = 0,
+                    MouseData = virtualKey == 0x04 ? 0u : (virtualKey == 0x05 ? XButton1 : XButton2),
+                    Flags = virtualKey == 0x04
+                        ? (keyUp ? MouseEventMiddleUp : MouseEventMiddleDown)
+                        : (keyUp ? MouseEventXUp : MouseEventXDown),
+                    Time = 0,
+                    ExtraInfo = UIntPtr.Zero
+                };
+                return mouse;
+            }
+
             uint flags = IsExtendedKey(virtualKey) ? KeyEventExtendedKey : 0;
             if (keyUp)
             {
@@ -568,6 +691,8 @@ namespace DjiMicBattery
             buttonSource.InputReceived -= OnInput;
             buttonSource.DevicesChanged -= OnInputDevicesChanged;
             buttonSource.Dispose();
+            bluetoothSource.InputReceived -= OnInput;
+            bluetoothSource.Dispose();
             GC.SuppressFinalize(this);
         }
 
@@ -659,7 +784,7 @@ namespace DjiMicBattery
                 AutoSize = false,
                 Location = new Point(22, 18),
                 Size = new Size(396, 42),
-                Text = "按住目标按键或组合键，全部松开后完成录制。\r\n最多可组合 6 个按键。"
+                Text = "按住目标按键、组合键或鼠标中键/侧键，全部松开后完成录制。\r\n最多可组合 6 个按键。"
             };
             valueLabel = new Label {
                 AutoSize = false,
@@ -690,6 +815,12 @@ namespace DjiMicBattery
             };
 
             recordButton.Click += delegate { StartCapture(); };
+            MouseDown += OnCaptureMouseDown;
+            MouseUp += OnCaptureMouseUp;
+            instruction.MouseDown += OnCaptureMouseDown;
+            instruction.MouseUp += OnCaptureMouseUp;
+            valueLabel.MouseDown += OnCaptureMouseDown;
+            valueLabel.MouseUp += OnCaptureMouseUp;
             Controls.Add(instruction);
             Controls.Add(valueLabel);
             Controls.Add(recordButton);
@@ -734,6 +865,35 @@ namespace DjiMicBattery
                 return extended ? 0xA5 : 0xA4;
             }
             return virtualKey;
+        }
+
+        internal static int MapMouseButton(MouseButtons button)
+        {
+            switch (button)
+            {
+                case MouseButtons.Middle: return 0x04;
+                case MouseButtons.XButton1: return 0x05;
+                case MouseButtons.XButton2: return 0x06;
+                default: return 0;
+            }
+        }
+
+        private void OnCaptureMouseDown(object sender, MouseEventArgs e)
+        {
+            int virtualKey = MapMouseButton(e.Button);
+            if (recording && virtualKey != 0)
+            {
+                CaptureKey(virtualKey, true);
+            }
+        }
+
+        private void OnCaptureMouseUp(object sender, MouseEventArgs e)
+        {
+            int virtualKey = MapMouseButton(e.Button);
+            if (recording && virtualKey != 0)
+            {
+                CaptureKey(virtualKey, false);
+            }
         }
 
         private void StartCapture()

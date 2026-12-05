@@ -1,5 +1,13 @@
 # 更新记录
 
+## 2.0.5 - 2026-12-05
+
+- 新增 `ChatterflyVoiceBridge` 模块与 `Chatterfly 语音输入（直连启停）` 预设（配置值 `keys=chatterfly`）：按大疆连接键时读取 `VoiceBarWnd` 状态，通过本地 IPC 窗口 `__chatterfly_VoiceInputMessageIpcWnd__` 直接发送启停指令，彻底解决 Windows 端 Chatterfly 过滤 `SendInput` 键盘注入以及默认 `左 Ctrl + Win` 与微信输入法热键冲突的问题；用户无需更改 Chatterfly 快捷键设置。
+- 新增首代 DJI Mic Mini 蓝牙直连连接键监听（`DjiBluetoothButtonSource`，基于 Windows 实时 SDP 查询蓝牙 SPP `1101` 通道，CRC 校验状态帧并做 500 毫秒脉冲去重），与原有 USB 接收器 `MI_00` WinUSB 中断读取并行工作。
+- `DjiButtonRemapper` 与自定义录键窗口新增鼠标中键及侧键 1/2（`VK_MBUTTON` / `VK_XBUTTON1` / `VK_XBUTTON2`）的 `INPUT_MOUSE` 注入与录制支持。
+- 完整保留 `右 Alt`、`右 Alt + Shift`、`右 Alt + 空格` 预设及 Typeless 识别完成后自动回车逻辑；Chatterfly 预设不启用自动回车。
+- 当前 Windows 11 已完成实机端到端验证：首代 DJI Mic Mini（蓝牙 SPP 与 USB `MI_00` 双通路）、Chatterfly 实体键一按开始/再按停止落字（独占调用 DJI 麦，无微信输入法抢占）与切回 Typeless `右 Alt` 回归均通过；自动化模型测试扩展至 196 项全部通过。
+
 ## 2.0.1 - 2026-09-02
 
 - 修复首次查询尚未创建的 Windows 登录任务时，Task Scheduler 返回 `FileNotFoundException` 并导致自动启动状态检查失败的问题；任务不存在现在会正确显示为未启用，其他异常仍会报告。
